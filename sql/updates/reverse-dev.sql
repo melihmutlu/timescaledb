@@ -72,3 +72,6 @@ DROP FUNCTION _timescaledb_functions.continuous_agg_validate(integer, integer, n
 
 ALTER TABLE _timescaledb_catalog.dimension DROP CONSTRAINT dimension_validate_check;
 DROP FUNCTION _timescaledb_functions.dimension_validate(integer, name, regtype, smallint, name, name, name, name);
+
+DROP VIEW IF EXISTS timescaledb_information.stat_refresh_activity;
+DROP FUNCTION IF EXISTS _timescaledb_functions.continuous_aggregate_refresh_statistics();

@@ -502,4 +502,26 @@ LEFT JOIN _timescaledb_catalog.chunk c
        ON c.relid = o.uncompressed_relid
 LEFT JOIN _timescaledb_catalog.hypertable h ON h.id = c.hypertable_id;
 
+-- continuous aggregate refresh statistics view, shows the refresh policies
+-- that are running right now. The window of the refresh and of its current
+-- batch are in the internal time representation of the continuous aggregate.
+CREATE OR REPLACE VIEW timescaledb_information.stat_refresh_activity AS
+SELECT
+    s.pid,
+    s.job_id,
+    ca.user_view_schema AS view_schema,
+    ca.user_view_name AS view_name,
+    s.total_batches,
+    s.batches_processed,
+    s.window_start,
+    s.window_end,
+    s.batch_start,
+    s.batch_end,
+    s.rows_materialized,
+    s.rows_deleted,
+    s.granular_refresh
+FROM _timescaledb_functions.continuous_aggregate_refresh_statistics() s
+LEFT JOIN _timescaledb_catalog.continuous_agg ca
+       ON ca.mat_hypertable_id = s.mat_hypertable_id;
+
 GRANT SELECT ON ALL TABLES IN SCHEMA timescaledb_information TO PUBLIC;

@@ -69,3 +69,29 @@ CREATE OR REPLACE FUNCTION _timescaledb_functions.chunk_statistics_reset()
 RETURNS VOID
 AS '@MODULE_PATHNAME@', 'ts_stats_reset'
 LANGUAGE C VOLATILE;
+
+-- Continuous aggregate refresh policies that are running right now in the
+-- current database, read from shared memory. Refreshes that are not run by a
+-- policy job are not shown. A row is a best-effort view of a refresh
+-- that keeps changing while it is read: the counters include the batch in
+-- progress, which may still be rolled back. window_start and window_end are
+-- the window the refresh was asked to cover, batch_start and batch_end the
+-- part of it that the batch that started last works on. They are in the
+-- internal time representation of the continuous aggregate.
+CREATE OR REPLACE FUNCTION _timescaledb_functions.continuous_aggregate_refresh_statistics()
+RETURNS TABLE (
+    pid                integer,
+    job_id             integer,
+    mat_hypertable_id  integer,
+    total_batches      integer,
+    batches_processed  integer,
+    window_start       bigint,
+    window_end         bigint,
+    batch_start        bigint,
+    batch_end          bigint,
+    rows_materialized  bigint,
+    rows_deleted       bigint,
+    granular_refresh   text
+)
+AS '@MODULE_PATHNAME@', 'ts_stats_refresh_statistics'
+LANGUAGE C VOLATILE;

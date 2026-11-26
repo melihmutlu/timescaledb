@@ -6,11 +6,13 @@
 
 #include "ts_stats_chunk.h"
 #include "ts_stats_defs.h"
+#include "ts_stats_refresh.h"
 
 #include <postgres.h>
 #include <fmgr.h>
 #include <funcapi.h>
 #include <miscadmin.h>
+#include <storage/procarray.h>
 #include <utils/builtins.h>
 #include <utils/palloc.h>
 #include <utils/timestamp.h>
@@ -435,5 +437,76 @@ ts_stats_reset(PG_FUNCTION_ARGS)
 	{
 		ts_stats_chunk_segment_reset(seg);
 	}
+	PG_RETURN_VOID();
+}
+
+TS_FUNCTION_INFO_V1(ts_stats_refresh_statistics);
+
+#define STATS_REFRESH_NCOLS 12
+
+/*
+ * The continuous aggregate refresh policies running in the current database.
+ *
+ * The slots are copied without locking while their owners keep writing, so a
+ * row is a best-effort view of a refresh rather than a consistent snapshot.
+ */
+Datum
+ts_stats_refresh_statistics(PG_FUNCTION_ARGS)
+{
+	ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
+
+	InitMaterializedSRF(fcinfo, 0);
+
+	/* Readers attach only: a database without a segment had no refresh yet */
+	TsStatsRefreshSegment *seg = ts_get_stats_refresh_segment(false);
+	if (seg == NULL)
+	{
+		PG_RETURN_VOID();
+	}
+
+	for (uint32 i = 0; i < seg->num_slots; i++)
+	{
+		TsStatsRefreshSlot slot;
+		uint32 owner = pg_atomic_read_u32(&seg->slots[i].pid);
+
+		if (owner == 0)
+		{
+			continue;
+		}
+
+		memcpy(&slot, &seg->slots[i], sizeof(slot));
+
+		/* The owner went away without releasing the slot, or released it
+		 * while it was being copied */
+		if (pg_atomic_read_u32(&seg->slots[i].pid) != owner ||
+			BackendPidGetProc((int) owner) == NULL)
+		{
+			continue;
+		}
+
+		const CaggRefreshStats *stats = &slot.stats;
+		const char *granular_refresh = cagg_refresh_stats_granular_label(stats);
+		Datum values[STATS_REFRESH_NCOLS];
+		bool nulls[STATS_REFRESH_NCOLS] = { false };
+		int c = 0;
+
+		values[c++] = Int32GetDatum((int32) owner);
+		values[c++] = Int32GetDatum(slot.job_id);
+		values[c++] = Int32GetDatum(slot.mat_hypertable_id);
+		values[c++] = Int32GetDatum(stats->total_batches);
+		values[c++] = Int32GetDatum(stats->batches_processed);
+		values[c++] = Int64GetDatum(stats->window_start);
+		values[c++] = Int64GetDatum(stats->window_end);
+		values[c++] = Int64GetDatum(stats->batch_start);
+		values[c++] = Int64GetDatum(stats->batch_end);
+		values[c++] = Int64GetDatum((int64) stats->mat_stats.rows_materialized);
+		values[c++] = Int64GetDatum((int64) stats->mat_stats.rows_deleted);
+		nulls[c] = (granular_refresh == NULL);
+		values[c++] = granular_refresh ? CStringGetTextDatum(granular_refresh) : (Datum) 0;
+
+		Assert(c == STATS_REFRESH_NCOLS);
+		tuplestore_putvalues(rsinfo->setResult, rsinfo->setDesc, values, nulls);
+	}
+
 	PG_RETURN_VOID();
 }
