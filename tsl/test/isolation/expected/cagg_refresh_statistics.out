@@ -1,0 +1,223 @@
+Parsed test spec with 4 sessions
+
+starting permutation: s1_count wp_batch2_enable wp_batch3_enable r1_policy s1_statistics s1_activity wp_batch2_release s1_activity wp_batch3_release s1_count
+step s1_count: 
+    SELECT count(*) FROM _timescaledb_functions.continuous_aggregate_refresh_statistics();
+
+count
+-----
+    0
+
+step wp_batch2_enable: 
+    SELECT debug_waitpoint_enable('cagg_policy_batch_2_after_txn_1_wait');
+
+debug_waitpoint_enable
+----------------------
+                      
+
+step wp_batch3_enable: 
+    SELECT debug_waitpoint_enable('cagg_policy_batch_3_after_txn_1_wait');
+
+debug_waitpoint_enable
+----------------------
+                      
+
+step r1_policy: 
+    DO $$
+    DECLARE
+        jid int;
+    BEGIN
+        SELECT job_id INTO jid FROM timescaledb_information.jobs
+        WHERE hypertable_name = 'cond_10'
+        AND proc_name = 'policy_refresh_continuous_aggregate';
+        CALL run_job(jid);
+    END;
+    $$;
+ <waiting ...>
+step s1_statistics: 
+    SELECT a.application_name = 'isolation/cagg_refresh_statistics/R1' AS by_r1,
+           p.job_id = j.job_id AS job_matches,
+           c.user_view_name AS cagg,
+           p.total_batches, p.batches_processed,
+           p.window_start, p.window_end, p.batch_start, p.batch_end,
+           p.rows_materialized, p.rows_deleted, p.granular_refresh
+    FROM _timescaledb_functions.continuous_aggregate_refresh_statistics() p
+    JOIN pg_stat_activity a ON a.pid = p.pid
+    JOIN _timescaledb_catalog.continuous_agg c ON c.mat_hypertable_id = p.mat_hypertable_id
+    JOIN timescaledb_information.jobs j ON j.hypertable_name = c.user_view_name
+     AND j.proc_name = 'policy_refresh_continuous_aggregate';
+
+by_r1|job_matches|cagg   |total_batches|batches_processed|window_start|window_end|batch_start|batch_end|rows_materialized|rows_deleted|granular_refresh
+-----+-----------+-------+-------------+-----------------+------------+----------+-----------+---------+-----------------+------------+----------------
+t    |t          |cond_10|            7|                1| -2147483648|2147483647|         50|       60|                3|           0|                
+
+step s1_activity: 
+    SELECT view_schema, view_name, total_batches, batches_processed,
+           window_start, window_end, batch_start, batch_end,
+           rows_materialized, rows_deleted, granular_refresh
+    FROM timescaledb_information.stat_refresh_activity
+    ORDER BY view_name;
+
+view_schema|view_name|total_batches|batches_processed|window_start|window_end|batch_start|batch_end|rows_materialized|rows_deleted|granular_refresh
+-----------+---------+-------------+-----------------+------------+----------+-----------+---------+-----------------+------------+----------------
+public     |cond_10  |            7|                1| -2147483648|2147483647|         50|       60|                3|           0|                
+
+step wp_batch2_release: 
+    SELECT debug_waitpoint_release('cagg_policy_batch_2_after_txn_1_wait');
+
+debug_waitpoint_release
+-----------------------
+                       
+
+step s1_activity: 
+    SELECT view_schema, view_name, total_batches, batches_processed,
+           window_start, window_end, batch_start, batch_end,
+           rows_materialized, rows_deleted, granular_refresh
+    FROM timescaledb_information.stat_refresh_activity
+    ORDER BY view_name;
+
+view_schema|view_name|total_batches|batches_processed|window_start|window_end|batch_start|batch_end|rows_materialized|rows_deleted|granular_refresh
+-----------+---------+-------------+-----------------+------------+----------+-----------+---------+-----------------+------------+----------------
+public     |cond_10  |            7|                2| -2147483648|2147483647|         40|       50|                6|           3|                
+
+step wp_batch3_release: 
+    SELECT debug_waitpoint_release('cagg_policy_batch_3_after_txn_1_wait');
+
+debug_waitpoint_release
+-----------------------
+                       
+
+step r1_policy: <... completed>
+step s1_count: 
+    SELECT count(*) FROM _timescaledb_functions.continuous_aggregate_refresh_statistics();
+
+count
+-----
+    0
+
+
+starting permutation: wp_batch2_enable r1_policy r2_policy s1_activity wp_batch2_release s1_count
+step wp_batch2_enable: 
+    SELECT debug_waitpoint_enable('cagg_policy_batch_2_after_txn_1_wait');
+
+debug_waitpoint_enable
+----------------------
+                      
+
+step r1_policy: 
+    DO $$
+    DECLARE
+        jid int;
+    BEGIN
+        SELECT job_id INTO jid FROM timescaledb_information.jobs
+        WHERE hypertable_name = 'cond_10'
+        AND proc_name = 'policy_refresh_continuous_aggregate';
+        CALL run_job(jid);
+    END;
+    $$;
+ <waiting ...>
+step r2_policy: 
+    DO $$
+    DECLARE
+        jid int;
+    BEGIN
+        SELECT job_id INTO jid FROM timescaledb_information.jobs
+        WHERE hypertable_name = 'meas_10'
+        AND proc_name = 'policy_refresh_continuous_aggregate';
+        CALL run_job(jid);
+    END;
+    $$;
+ <waiting ...>
+step s1_activity: 
+    SELECT view_schema, view_name, total_batches, batches_processed,
+           window_start, window_end, batch_start, batch_end,
+           rows_materialized, rows_deleted, granular_refresh
+    FROM timescaledb_information.stat_refresh_activity
+    ORDER BY view_name;
+
+view_schema|view_name|total_batches|batches_processed|window_start|window_end|batch_start|batch_end|rows_materialized|rows_deleted|granular_refresh
+-----------+---------+-------------+-----------------+------------+----------+-----------+---------+-----------------+------------+----------------
+public     |cond_10  |            7|                1| -2147483648|2147483647|         50|       60|                3|           0|                
+public     |meas_10  |            5|                1| -2147483648|2147483647|         30|       40|                2|           0|                
+
+step wp_batch2_release: 
+    SELECT debug_waitpoint_release('cagg_policy_batch_2_after_txn_1_wait');
+
+debug_waitpoint_release
+-----------------------
+                       
+
+step r1_policy: <... completed>
+step r2_policy: <... completed>
+step s1_count: 
+    SELECT count(*) FROM _timescaledb_functions.continuous_aggregate_refresh_statistics();
+
+count
+-----
+    0
+
+
+starting permutation: wp_batch2_enable r1_policy wp_mat_enable r2_manual s1_activity wp_mat_release wp_batch2_release s1_count
+step wp_batch2_enable: 
+    SELECT debug_waitpoint_enable('cagg_policy_batch_2_after_txn_1_wait');
+
+debug_waitpoint_enable
+----------------------
+                      
+
+step r1_policy: 
+    DO $$
+    DECLARE
+        jid int;
+    BEGIN
+        SELECT job_id INTO jid FROM timescaledb_information.jobs
+        WHERE hypertable_name = 'cond_10'
+        AND proc_name = 'policy_refresh_continuous_aggregate';
+        CALL run_job(jid);
+    END;
+    $$;
+ <waiting ...>
+step wp_mat_enable: 
+    SELECT debug_waitpoint_enable('after_process_cagg_materializations');
+
+debug_waitpoint_enable
+----------------------
+                      
+
+step r2_manual: 
+    CALL refresh_continuous_aggregate('meas_10', 0, 50);
+ <waiting ...>
+step s1_activity: 
+    SELECT view_schema, view_name, total_batches, batches_processed,
+           window_start, window_end, batch_start, batch_end,
+           rows_materialized, rows_deleted, granular_refresh
+    FROM timescaledb_information.stat_refresh_activity
+    ORDER BY view_name;
+
+view_schema|view_name|total_batches|batches_processed|window_start|window_end|batch_start|batch_end|rows_materialized|rows_deleted|granular_refresh
+-----------+---------+-------------+-----------------+------------+----------+-----------+---------+-----------------+------------+----------------
+public     |cond_10  |            7|                1| -2147483648|2147483647|         50|       60|                3|           0|                
+
+step wp_mat_release: 
+    SELECT debug_waitpoint_release('after_process_cagg_materializations');
+
+debug_waitpoint_release
+-----------------------
+                       
+
+step r2_manual: <... completed>
+step wp_batch2_release: 
+    SELECT debug_waitpoint_release('cagg_policy_batch_2_after_txn_1_wait');
+
+debug_waitpoint_release
+-----------------------
+                       
+
+step r1_policy: <... completed>
+step s1_count: 
+    SELECT count(*) FROM _timescaledb_functions.continuous_aggregate_refresh_statistics();
+
+count
+-----
+    0
+

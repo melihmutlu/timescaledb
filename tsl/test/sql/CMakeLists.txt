@@ -162,6 +162,7 @@ if(CMAKE_BUILD_TYPE MATCHES Debug)
     bgw_job_stat_history_errors_permissions.sql
     bgw_db_scheduler_fixed.sql
     bgw_scheduler_control.sql
+    cagg_refresh_statistics.sql
     bgw_scheduler_restart.sql
     bgw_reorder_drop_chunks.sql
     scheduler_fixed.sql

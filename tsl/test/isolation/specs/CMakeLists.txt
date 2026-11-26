@@ -52,6 +52,7 @@ if(CMAKE_BUILD_TYPE MATCHES Debug)
     cagg_hierarchical_concurrent_refresh.spec
     cagg_incremental_concurrent.spec
     cagg_refresh_cleanup_register.spec
+    cagg_refresh_statistics.spec
     compact_chunk_concurrent.spec
     compression_chunk_race.spec
     compression_read_snapshot.spec
