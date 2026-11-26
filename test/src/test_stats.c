@@ -20,6 +20,7 @@
 
 #include "ts_stats/ts_stats_chunk.h"
 #include "ts_stats/ts_stats_defs.h"
+#include "ts_stats/ts_stats_refresh.h"
 
 static TsStatsChunkSegment *
 make_test_segment(uint32 num_slots)
@@ -131,9 +132,61 @@ test_eviction()
 	pfree(seg);
 }
 
+/*
+ * Claiming and releasing the slots that hold the statistics of running
+ * continuous aggregate refreshes.
+ */
+static void
+test_refresh_slots()
+{
+	const uint32 num_slots = 2;
+	/* A pid no process has: above the maximum of any supported platform */
+	const uint32 dead_pid = 0x7FFFFFFF;
+	TsStatsRefreshSegment *seg = palloc0(ts_stats_refresh_segment_size(num_slots));
+	seg->magic = TS_STATS_SHMEM_MAGIC;
+	seg->dboid = MyDatabaseId;
+	seg->num_slots = num_slots;
+
+	/* Each claim gets its own slot, initialized for the refresh */
+	TsStatsRefreshSlot *first = ts_stats_refresh_slot_claim(seg, 1000, 7);
+	TestAssertTrue(first == &seg->slots[0]);
+	TestAssertInt64Eq(pg_atomic_read_u32(&first->pid), MyProcPid);
+	TestAssertInt64Eq(first->job_id, 1000);
+	TestAssertInt64Eq(first->mat_hypertable_id, 7);
+	first->stats.total_batches = 5;
+
+	TsStatsRefreshSlot *second = ts_stats_refresh_slot_claim(seg, 1001, 8);
+	TestAssertTrue(second == &seg->slots[1]);
+
+	/* All slots are taken by a live backend */
+	TestAssertTrue(ts_stats_refresh_slot_claim(seg, 1002, 9) == NULL);
+
+	/* A released slot is free again and starts out empty */
+	ts_stats_refresh_slot_release(first);
+	TestAssertInt64Eq(pg_atomic_read_u32(&first->pid), 0);
+	first = ts_stats_refresh_slot_claim(seg, 1002, 9);
+	TestAssertTrue(first == &seg->slots[0]);
+	TestAssertInt64Eq(first->job_id, 1002);
+	TestAssertInt64Eq(first->mat_hypertable_id, 9);
+	TestAssertInt64Eq(first->stats.total_batches, 0);
+
+	/* The slot of a backend that is gone is taken over */
+	pg_atomic_write_u32(&second->pid, dead_pid);
+	TestAssertTrue(ts_stats_refresh_slot_claim(seg, 1003, 10) == second);
+	TestAssertInt64Eq(pg_atomic_read_u32(&second->pid), MyProcPid);
+
+	/* Releasing a slot that somebody else took over leaves it alone */
+	pg_atomic_write_u32(&second->pid, dead_pid);
+	ts_stats_refresh_slot_release(second);
+	TestAssertInt64Eq(pg_atomic_read_u32(&second->pid), dead_pid);
+
+	pfree(seg);
+}
+
 TS_TEST_FN(ts_test_chunk_stats)
 {
 	test_simple_upsert_lookup();
 	test_eviction();
+	test_refresh_slots();
 	PG_RETURN_VOID();
 }

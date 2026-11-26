@@ -21,8 +21,9 @@
 
 #define TS_STATS_MAX_DATABASES 1024
 
-/* Segment types */
+/* Segment types. Each database uses one handle table entry per type. */
 #define TS_STATS_TYPE_CHUNK_SEGMENT 1
+#define TS_STATS_TYPE_REFRESH_SEGMENT 2
 
 typedef struct TsObservHandleEntry
 {

@@ -129,7 +129,7 @@ ts_stats_segment_create(TsObservHandleTable *tbl, TsStatsSegmentDesc *desc)
 
 	Size seg_size = desc->size_fn();
 
-	dsm_segment *local_seg = dsm_create(seg_size, 0);
+	dsm_segment *local_seg = dsm_create(seg_size, desc->dsm_flags);
 	if (local_seg == NULL)
 	{
 		return NULL;
@@ -192,7 +192,7 @@ ts_stats_segment_create(TsObservHandleTable *tbl, TsStatsSegmentDesc *desc)
  * desc is safe to reuse across calls.
  */
 void *
-ts_stats_segment_get(TsStatsSegmentDesc *desc)
+ts_stats_segment_get(TsStatsSegmentDesc *desc, bool create)
 {
 	if (likely(desc->cached != NULL))
 	{
@@ -246,6 +246,13 @@ ts_stats_segment_get(TsStatsSegmentDesc *desc)
 	else
 	{
 		LWLockRelease(&tbl->lock);
+	}
+
+	if (!create)
+	{
+		/* Nothing to attach to yet, so look again next time */
+		desc->rendezvous_checked = false;
+		return NULL;
 	}
 
 	desc->cached = ts_stats_segment_create(tbl, desc);

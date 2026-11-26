@@ -80,7 +80,7 @@ ts_get_stats_chunk_segment(void)
 		return NULL;
 	}
 
-	return ts_stats_segment_get(&chunk_desc);
+	return ts_stats_segment_get(&chunk_desc, true);
 }
 
 /*
