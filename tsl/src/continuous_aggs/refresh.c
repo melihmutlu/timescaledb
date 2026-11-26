@@ -785,46 +785,17 @@ continuous_agg_refresh_with_window(const ContinuousAgg *cagg,
 #define REFRESH_FUNCTION_NAME "refresh_continuous_aggregate()"
 
 /*
- * Refresh a continuous aggregate over a window, splitting it into batches when
- * incremental refresh is enabled.
+ * Run the batches of a refresh, accumulating what they did in stats. Returns
+ * whether any batch materialized something.
  *
- * This is the shared entry point used by both the manual refresh
- * (refresh_continuous_aggregate) and the continuous aggregate refresh policy.
- * It reads context->options and fills in context->execution as batches run.
- *
- * For a normal refresh, batching is driven by the invalidation logs, so it only
- * produces batches for the regions that actually need to be refreshed. A forced
- * refresh ignores the invalidation logs and instead batches every bucket-aligned
- * chunk of the window that contains data, so the whole window is re-materialized.
- * Set buckets_per_batch to 0 for a single atomic pass.
+ * The statistics can live in shared memory, where other backends watch them
+ * while the refresh runs, so they are updated as the batches advance rather
+ * than once at the end.
  */
-void
-continuous_agg_refresh_batched(ContinuousAgg *cagg, InternalTimeRange *refresh_window,
-							   ContinuousAggRefreshContext *context)
+static bool
+cagg_refresh_run_batches(ContinuousAgg *cagg, List *refresh_window_list,
+						 ContinuousAggRefreshContext *context, CaggRefreshStats *stats)
 {
-	/* Accumulated across the batches below, which commit individually, so it
-	 * lives here rather than in anything the batches own. */
-	CaggRefreshStats stats = { 0 };
-
-	List *refresh_window_list =
-		continuous_agg_split_refresh_window(cagg,
-											refresh_window,
-											context->options.buckets_per_batch,
-											context->options.force);
-
-	context->execution.batched = (refresh_window_list != NIL);
-	if (!context->execution.batched)
-	{
-		/* No batching: refresh the whole window as a single batch */
-		refresh_window_list = lappend(refresh_window_list, refresh_window);
-	}
-
-	context->execution.number_of_batches = list_length(refresh_window_list);
-
-	stats.total_batches = context->execution.number_of_batches;
-	stats.range_type = refresh_window->type;
-	stats.granular_enabled = cagg->data.granular_refresh_enabled;
-
 	/*
 	 * The list is always built oldest-first. When refresh_newest_first is true we
 	 * iterate from the last element down to the first using index-based access so
@@ -836,11 +807,7 @@ continuous_agg_refresh_batched(ContinuousAgg *cagg, InternalTimeRange *refresh_w
 	int32 batch_end = context->options.refresh_newest_first ? -1 : nbatches;
 	int32 batch_step = context->options.refresh_newest_first ? -1 : 1;
 	bool any_refreshed = false;
-	/* Union of the windows of the batches processed below. Starts out as the
-	 * requested window for the degenerate case of no batch at all being
-	 * processed. */
-	int64 processed_range_start = refresh_window->start;
-	int64 processed_range_end = refresh_window->end;
+
 	for (int32 batch_idx = batch_start; batch_idx != batch_end; batch_idx += batch_step)
 	{
 		InternalTimeRange *batch_window =
@@ -854,15 +821,20 @@ continuous_agg_refresh_batched(ContinuousAgg *cagg, InternalTimeRange *refresh_w
 
 		context->execution.processing_batch++;
 
+		stats->batch_start = batch_window->start;
+		stats->batch_end = batch_window->end;
+
+		/* The range is the union of the windows of the batches processed so
+		 * far, including the one that starts now */
 		if (context->execution.processing_batch == 1)
 		{
-			processed_range_start = batch_window->start;
-			processed_range_end = batch_window->end;
+			stats->range_start = batch_window->start;
+			stats->range_end = batch_window->end;
 		}
 		else
 		{
-			processed_range_start = Min(processed_range_start, batch_window->start);
-			processed_range_end = Max(processed_range_end, batch_window->end);
+			stats->range_start = Min(stats->range_start, batch_window->start);
+			stats->range_end = Max(stats->range_end, batch_window->end);
 		}
 
 		/* extend_last_bucket must only apply to the boundary batch -- the one
@@ -879,14 +851,12 @@ continuous_agg_refresh_batched(ContinuousAgg *cagg, InternalTimeRange *refresh_w
 														 batch_window,
 														 context,
 														 apply_extend,
-														 &stats.mat_stats);
+														 &stats->mat_stats);
 
-		stats.batches_processed = context->execution.processing_batch;
-		stats.range_start = processed_range_start;
-		stats.range_end = processed_range_end;
+		stats->batches_processed = context->execution.processing_batch;
 		if (any_refreshed)
 		{
-			cagg_refresh_stats_collect(context->options.job_id, &stats);
+			cagg_refresh_stats_collect(context->options.job_id, stats);
 		}
 
 		DEBUG_ERROR_INJECTION(
@@ -904,6 +874,77 @@ continuous_agg_refresh_batched(ContinuousAgg *cagg, InternalTimeRange *refresh_w
 		}
 	}
 
+	return any_refreshed;
+}
+
+/*
+ * Refresh a continuous aggregate over a window, splitting it into batches when
+ * incremental refresh is enabled.
+ *
+ * This is the shared entry point used by both the manual refresh
+ * (refresh_continuous_aggregate) and the continuous aggregate refresh policy.
+ * It reads context->options and fills in context->execution as batches run.
+ *
+ * For a normal refresh, batching is driven by the invalidation logs, so it only
+ * produces batches for the regions that actually need to be refreshed. A forced
+ * refresh ignores the invalidation logs and instead batches every bucket-aligned
+ * chunk of the window that contains data, so the whole window is re-materialized.
+ * Set buckets_per_batch to 0 for a single atomic pass.
+ */
+void
+continuous_agg_refresh_batched(ContinuousAgg *cagg, InternalTimeRange *refresh_window,
+							   ContinuousAggRefreshContext *context)
+{
+	List *refresh_window_list =
+		continuous_agg_split_refresh_window(cagg,
+											refresh_window,
+											context->options.buckets_per_batch,
+											context->options.force);
+
+	context->execution.batched = (refresh_window_list != NIL);
+	if (!context->execution.batched)
+	{
+		/* No batching: refresh the whole window as a single batch */
+		refresh_window_list = lappend(refresh_window_list, refresh_window);
+	}
+
+	context->execution.number_of_batches = list_length(refresh_window_list);
+
+	/*
+	 * Accumulated across the batches, which commit individually, so it lives
+	 * outside anything the batches own: in a shared memory slot, where the
+	 * refresh can be watched while it runs, or locally when the refresh is
+	 * not tracked.
+	 */
+	CaggRefreshStats local_stats = { 0 };
+	CaggRefreshStats *stats =
+		ts_stats_refresh_begin(context->options.job_id, cagg->data.mat_hypertable_id);
+	if (stats == NULL)
+	{
+		stats = &local_stats;
+	}
+
+	stats->total_batches = context->execution.number_of_batches;
+	stats->range_type = refresh_window->type;
+	stats->granular_enabled = cagg->data.granular_refresh_enabled;
+	stats->window_start = refresh_window->start;
+	stats->window_end = refresh_window->end;
+
+	volatile bool any_refreshed = false;
+
+	PG_TRY();
+	{
+		any_refreshed = cagg_refresh_run_batches(cagg, refresh_window_list, context, stats);
+	}
+	PG_CATCH();
+	{
+		/* The session of a policy that failed in run_job() lives on, so its
+		 * slot must not be left behind */
+		ts_stats_refresh_end();
+		PG_RE_THROW();
+	}
+	PG_END_TRY();
+
 	if (!any_refreshed)
 	{
 		/* Nothing was materialized, so there are no statistics worth reporting */
@@ -911,8 +952,10 @@ continuous_agg_refresh_batched(ContinuousAgg *cagg, InternalTimeRange *refresh_w
 	}
 	else
 	{
-		cagg_refresh_stats_report(&stats);
+		cagg_refresh_stats_report(stats);
 	}
+
+	ts_stats_refresh_end();
 }
 
 /*

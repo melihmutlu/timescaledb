@@ -50,6 +50,12 @@ typedef struct CaggRefreshStats
 	Oid range_type;
 	int64 range_start;
 	int64 range_end;
+	/* The window that was requested and the window of the batch that started
+	 * last, for watching the refresh while it runs */
+	int64 window_start;
+	int64 window_end;
+	int64 batch_start;
+	int64 batch_end;
 	/* Whether the cagg does granular refresh. */
 	bool granular_enabled;
 	/* Accumulated, per-refresh materialization stats. */
