@@ -8,6 +8,7 @@
 #include <postgres.h>
 #include "common.h"
 #include "ts_catalog/continuous_agg.h"
+#include "ts_stats/ts_stats_refresh.h"
 #include <fmgr.h>
 #include <nodes/pg_list.h>
 
@@ -37,16 +38,7 @@ typedef struct InternalTimeRange
 	bool end_isnull;
 } InternalTimeRange;
 
-/* Stats about cagg materializations */
-typedef struct MaterializationStats
-{
-	/* Whether any range that changed rows was materialized tenant-scoped, and
-	 * whether any was materialized in full. A range that changed nothing is skipped */
-	bool any_granular;
-	bool any_full;
-	uint64 rows_materialized;
-	uint64 rows_deleted;
-} MaterializationStats;
+/* MaterializationStats is defined in ts_stats/ts_stats_refresh.h */
 
 /*
  * stats accumulates what this materialization did; pass NULL to not collect.

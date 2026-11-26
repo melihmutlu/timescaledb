@@ -10,6 +10,7 @@ set(SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/options.c
     ${CMAKE_CURRENT_SOURCE_DIR}/planner.c
     ${CMAKE_CURRENT_SOURCE_DIR}/refresh.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/refresh_stats.c
     ${CMAKE_CURRENT_SOURCE_DIR}/rewrite_with_caggs.c
     ${CMAKE_CURRENT_SOURCE_DIR}/tenant_tracker.c
     ${CMAKE_CURRENT_SOURCE_DIR}/tenant_tracker_function.c
